@@ -629,6 +629,7 @@
   table.matings tbody tr.selected{background:rgba(195,20,17,0.07); box-shadow:inset 3px 0 0 var(--brand-bright);}
   table.matings tbody tr:last-child td{border-bottom:none;}
   .touro-name{font-weight:500; color:var(--text);}
+  .touro-hbb{display:block; font-family:var(--mono); font-size:10px; font-weight:400; color:var(--text-mute); letter-spacing:.02em;}
   .sel-cell{width:32px; padding-right:4px !important;}
   table.matings .sel-cell, table.matings .touro-name{position:sticky; z-index:2;}
   table.matings .sel-cell{left:0;}
@@ -1099,7 +1100,7 @@
   }
   indexCows();
 
-  const APP_VERSION = '1.19';   // ver histórico de versões no projeto Acasalamentos
+  const APP_VERSION = '1.20';   // ver histórico de versões no projeto Acasalamentos
   function applyHeaderMeta(){
     // A raça do cabeçalho vem do relatório importado (campo "Raça:" no topo da planilha).
     document.getElementById('breedEyebrow').textContent = META.raca ? ('PROMEBO · ' + META.raca) : 'PROMEBO';
@@ -1629,7 +1630,7 @@
         const k = matingKey(tat, m.touro);
         if(!selectedMatings.has(k)){
           dropOtherSelectionsOfCow(tat, k);
-          selectedMatings.set(k, {cowTat: tat, cowNome: cow ? cow.nome : (m.nomeVaca||''), touro: m.touro, consang: m.consang, np: m.np, ia1:'', ia2:'', ia3:'', repasse:'', hbbTouro:''});
+          selectedMatings.set(k, {cowTat: tat, cowNome: cow ? cow.nome : (m.nomeVaca||''), touro: m.touro, consang: m.consang, np: m.np, ia1:'', ia2:'', ia3:'', repasse:'', hbbTouro: m.hbbTouro||''});
           added++;
         }
       });
@@ -2207,7 +2208,7 @@
       const medalBadge = isRec ? `<span class="rec-star" title="${RANK_LABEL[rank]} com base nos critérios marcados em 'Critérios da recomendação'.">${RANK_MEDAL[rank]}</span>` : '';
       return `<tr data-idx="${i}" class="${selectedMatingIdx===i?'selected':''} ${isRec?'recommended-row rank-'+(rank+1):''}">
         <td class="sel-cell"><input type="checkbox" class="sel-checkbox" data-key="${selKey}" ${checked?'checked':''}></td>
-        <td class="touro-name">${medalBadge}${m.touro}</td>
+        <td class="touro-name">${medalBadge}${m.touro}${m.hbbTouro ? `<span class="touro-hbb">HBB ${String(m.hbbTouro).replace(/</g,'&lt;')}</span>` : ''}</td>
         <td><span class="consang-chip" title="${ci.explain}" style="color:${ci.color}; border-color:${ci.color}66; background:${ci.color}14;">${m.consang!==null?m.consang.toFixed(2)+'%':'—'} · ${ci.label}</span></td>
         <td class="np-val">${m.np!==null&&m.np!==undefined?m.np:'—'}</td>
         ${idxTds}
@@ -2236,7 +2237,7 @@
           selectedMatings.set(matingKey(cow.tat, m.touro), {
             cowTat: cow.tat, cowNome: cow.nome, touro: m.touro,
             consang: m.consang, np: m.np,
-            ia1: '', ia2: '', ia3: '', repasse: ''
+            ia1: '', ia2: '', ia3: '', repasse: '', hbbTouro: m.hbbTouro || ''
           });
         } else {
           selectedMatings.delete(matingKey(cow.tat, m.touro));
@@ -3275,27 +3276,81 @@
     return {start: hr+2, dep, idx, single};
   }
 
+  // Valor de um rótulo do topo da planilha ("Raça: X" ou "Relatório:" com o valor na célula seguinte).
+  // Procura pelo texto, não pela posição, para não quebrar se colunas forem acrescentadas ao relatório.
+  function findLabeled(aoa, re){
+    for(let r=0; r<Math.min(aoa.length,8); r++){
+      const row = aoa[r] || [];
+      for(let c=0; c<row.length; c++){
+        const v = row[c];
+        if(typeof v === 'string' && re.test(v)){
+          const inline = v.indexOf(':')>=0 ? v.split(':').slice(1).join(':').trim() : '';
+          if(inline) return inline;
+          for(let k=c+1; k<row.length; k++){
+            const w = row[k];
+            if(w!==null && w!==undefined && String(w).trim()!=='') return w;
+          }
+          return null;
+        }
+      }
+    }
+    return undefined;
+  }
+  const normHdr = (v) => String(v==null?'':v).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  // Colunas do começo da linha (vaca, touro, HBB do touro, consanguinidade) lidas pelo cabeçalho.
+  // Se o relatório trouxer uma coluna a mais (ex.: HBB do touro), a consanguinidade continua sendo a coluna "Consanguinidade".
+  function matingBaseCols(aoa){
+    const cols = {tat:0, ger:1, nome:2, touro:3, hbb:null, consang:4};
+    let hr = -1;
+    for(let r=0; r<Math.min(aoa.length,14); r++){
+      if(normHdr(cell(aoa,r,0)).startsWith('tatuagem')){ hr = r; break; }
+    }
+    if(hr < 0) return cols;
+    const lab = aoa[hr] || [];
+    const n = Math.min(lab.length, 14);
+    let consangFound = false;
+    for(let c=0; c<n; c++){
+      const h = normHdr(lab[c]);
+      if(!h) continue;
+      if(h.startsWith('consangu')){ cols.consang = c; consangFound = true; }
+      else if(h.includes('hbb') || h.includes('registro')){ if(!h.includes('vaca') && cols.hbb===null) cols.hbb = c; }
+      else if(h.startsWith('geracao')) cols.ger = c;
+      else if(h.startsWith('nome')) cols.nome = c;
+      else if(h.startsWith('touro')) cols.touro = c;
+    }
+    return cols;
+  }
+  const hbbText = (v) => {
+    if(v===null || v===undefined) return null;
+    if(typeof v === 'number') return Number.isInteger(v) ? String(v) : String(v);
+    const t = String(v).trim();
+    return t==='' ? null : t;
+  };
+
   function parseAcasalamentosSheet(aoa){
+    const pickL = (re, fb) => { const v = findLabeled(aoa, re); return v===undefined ? fb : v; };
     const meta = {
-      criador: afterColon(cell(aoa,1,6)),
-      raca: afterColon(cell(aoa,2,6)),
-      geracao: afterColon(cell(aoa,3,6)),
-      dataProcessamento: afterColon(cell(aoa,4,6)),
-      relatorio: cleanCell(cell(aoa,1,16)),
-      totalAnimais: numCell(cell(aoa,2,16)),
+      criador: pickL(/^\s*criador/i, afterColon(cell(aoa,1,6))),
+      raca: pickL(/^\s*ra[çc]a\s*:/i, afterColon(cell(aoa,2,6))),
+      geracao: pickL(/^\s*gera[çc](ão|ões|ao|oes)\s*:/i, afterColon(cell(aoa,3,6))),
+      dataProcessamento: pickL(/^\s*data de processamento/i, afterColon(cell(aoa,4,6))),
+      relatorio: cleanCell(pickL(/^\s*relat[óo]rio\s*:/i, cell(aoa,1,16))),
+      totalAnimais: numCell(pickL(/^\s*total de animais/i, cell(aoa,2,16))),
     };
     const matings = {};
     const map = buildMatingColMap(aoa);
+    const bc = matingBaseCols(aoa);
     const labelOf = {};
     DEP_DEFS.forEach(d => labelOf[d.key] = d.label);
     const pickIdx = (r, fixedCol, key) => (map ? (map.single[key]!==undefined ? numCell(cell(aoa,r,map.single[key])) : null) : numCell(cell(aoa,r,fixedCol)));
     for(let r=(map ? map.start : 9); r<aoa.length; r++){
-      const tat = cleanCell(cell(aoa,r,0));
-      const touro = cleanCell(cell(aoa,r,3));
+      const tat = cleanCell(cell(aoa,r,bc.tat));
+      const touro = cleanCell(cell(aoa,r,bc.touro));
       if(!tat || !touro) continue;
       const m = {
-        touro, geracaoVaca: numCell(cell(aoa,r,1)), nomeVaca: cleanCell(cell(aoa,r,2)),
-        consang: numCell(cell(aoa,r,4)),
+        touro, geracaoVaca: numCell(cell(aoa,r,bc.ger)), nomeVaca: cleanCell(cell(aoa,r,bc.nome)),
+        hbbTouro: bc.hbb!==null ? hbbText(cell(aoa,r,bc.hbb)) : null,
+        consang: numCell(cell(aoa,r,bc.consang)),
         deps: {}, indices: {},
         indp: pickIdx(r,42,'INDP'), np: pickIdx(r,43,'NP'), ag: pickIdx(r,44,'AG'),
       };

@@ -13,7 +13,7 @@ As escolhas de cada pessoa (pesos, limites de doses, acasalamentos marcados) fic
 
 ## Versão
 
-Painel v1.19
+Painel v1.20
 
 ## Atualizar
 
